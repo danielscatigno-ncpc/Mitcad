@@ -1644,7 +1644,7 @@ timeline marker.
 | `render_settings` | | the document's render settings, every section and field ([Render settings](app-and-agents.md#render-settings)) |
 | `bodies` | `properties`, `volumes`, `versions`, `bbox`, `bbox_known` | `uid`, `name`, `component` (when not the root's), `visible`, `material`, `appearance`, `face_appearances` ([Appearances of faces](app-and-agents.md#appearances-of-faces)) (when set), `kind` (`solid`, `sheet`: a surface body, faces or open shells without a closed solid, `mesh`, `empty`; for every body, by which the Browser draws a body's icon; none from a kernel that cannot tell), `mesh`: true for a mesh body ([Mesh bodies in surface operations](import-export.md#mesh-bodies-in-surface-operations)); with `"properties": true` also `volume`, `area`, `center`, `bbox` {`min`, `max`} (in the component's coordinates), `faces`, `edges` (counts); with `"volumes": true` only `volume` (cheaper); with `"versions": true` also `version`, the shape's version as 32 hexadecimal digits, which changes whenever the body's shape does (MCP's command results list the bodies a command changed); with `"bbox": true` also `bbox` without the other properties (the boxes in MCP's `changes`), measured beside each other, except for the bodies `bbox_known` names ({uid: version}) at their current versions (MCP's snapshot after a command measures only the bodies it added or changed) |
 | `profiles` | `hashes`, `sketch` (optional: a sketch's uid or name, as [Feature names are not unique](#feature-names-are-not-unique) reads it; only that sketch's regions; a name or uid no sketch has is refused), `measures` (optional: each region's `area` and `center`; MCP asks for them), `point` (optional, `[u, v]` in sketch coordinates: only the region that holds it) | `sketch`, `sketch_name`, `component` (the sketch's component, `C0` for the root's; the profile commands take a region by themselves only of the active component), `region`, `consumed` (an extrude uses it), `face_bounded`: true when an implicit supporting-face boundary participates; `outline` (whether the region is in its sketch's outline set, false for a hole's disc; left out for a face-bounded region and for a sketch whose closed curves cross) and `curves_cross` (true on every region of a sketch whose closed curves cross, see [The outline set](sketch-projections.md#the-outline-set)); with `"hashes": true` also `hash` (16 hex digits of the region's geometry and sketch frame: the same while the profile's face would be the same); with `"measures": true` also `area` (mm², the outer loop less the holes, exact on its curves: lines, arcs, circles, ellipses, elliptical arcs and splines) and `center` (its centre of area, `[u, v]`, exact too); `point` decides on the curves themselves (a point 1e-6 mm inside a curved edge is found), see [Exact profile measures](sketch-projections.md#exact-profile-measures) |
-| `faces` | `body`; `geometry`, filters `surface`, `min_area`, `max_area`, `normal`, `normal_tolerance`, and `offset`, `limit` ([Faces and edges with geometry](#faces-and-edges-with-geometry)) | per face: `names`, `surface` (`plane`, `cylinder`, …), `area`; with `"geometry": true` also its surface's geometry and `bbox`; with a filter, `offset` or `limit` an object: `total`, `offset`, `faces` (each also with `index`) |
+| `faces` | `body`; `geometry`, filters `surface`, `min_area`, `max_area`, `normal`, `normal_tolerance`, and `offset`, `limit` ([Faces and edges with geometry](#faces-and-edges-with-geometry)); `mesh`, `refinement` ([Display meshes of faces](#display-meshes-of-faces)) | per face: `names`, `surface` (`plane`, `cylinder`, …), `area`; with `"geometry": true` also its surface's geometry and `bbox`; with `"mesh": true` its `mesh` (`vertices`, `normals`, `triangles`); with a filter, `offset` or `limit` an object: `total`, `offset`, `faces` (each also with `index`) |
 | `edges` | `body`; `geometry`, filters `curve`, `min_length`, `max_length`, `radius`, `between`, and `offset`, `limit` ([Faces and edges with geometry](#faces-and-edges-with-geometry)) | per edge: `name`, `curve` (`line`, `circle`, …), `length`; with `"geometry": true` also its curve's geometry and `bbox`; with a filter, `offset` or `limit` an object: `total`, `offset`, `edges` (each also with `index`) |
 | `dependents` | `uid` | `dependents`: `uid`, `name` of the features that refer to it, directly or through others, in timeline order (what `delete_feature` with `dependents` deletes too); a cut-scope exclusion is no reference, so a cut that only excludes the feature's component or body is not listed |
 | `can_reorder` | `uid`, `index` | `ok`, and `error` (the reason `reorder_feature` would give) when not |
@@ -3729,3 +3729,45 @@ The bridge's `query` adds to the `cache` answer `process`: `resident`,
 (`Cache: {...}`, with `disk`). Tests: `core/model-tests/api/src/cache_tests.rs`,
 ctest `cli.store_diagnostics`.
 
+## Display meshes of faces
+
+`{"query": "faces", "body": "F2.b0", "mesh": true}` gives each face's
+display mesh beside its names, type and area, so that another viewer
+(a web viewer, MitCad's own over MCP) shades curved faces smooth and
+picks a whole face, a fillet or a hole's wall, by any of its triangles,
+and knows the face's names to refer to it:
+
+```json
+{"query": "faces", "body": "F2.b0", "mesh": true}
+{"query": "faces", "body": "F2.b0", "mesh": true, "refinement": "high",
+ "surface": "cylinder", "offset": 0, "limit": 20}
+```
+
+- Each face's `mesh`: `vertices` and `normals`, flat lists of x, y, z
+  one vertex after another, and `triangles`, flat lists of three indices
+  into them each, counter-clockwise seen from outside. A face has
+  vertices of its own, numbered from 0, so its edges stay sharp; the
+  normals are the surface's, out of the body, so curved faces shade
+  smooth. A mesh body's triangles come faceted, each with vertices of its
+  own. In the body's component's coordinates, as the faces' `geometry`;
+  positions rounded to 0.0001 mm and normals' components to 0.0001, which
+  keeps the answer short.
+- `refinement`: export's (`low`, `medium`, `high` or `{"deviation": mm,
+  "angle": radians, "face_triangles": n}`,
+  [Mesh refinement](import-export.md#mesh-refinement)); `max_edge` is
+  not applied. Left out, the faces are meshed as a picture
+  (`model_render`) meshes them: within a thousandth of the body's box
+  diagonal, 0.01 to 0.5 mm, 12 degrees, at most about 20 000 triangles a
+  doubly curved face (`mitcad_model::preview::display_tolerance`).
+  `refinement` without `"mesh": true` is refused.
+- The filters and pages apply as without meshes: a page's faces carry
+  their meshes alone. The body is meshed once for the answer
+  (`Kernel::face_meshes`, the faces in the order of `Kernel::faces`); a
+  kernel whose meshes do not give every face its triangles is refused
+  (`the kernel meshed n of the body's m faces`).
+- Over MCP the answer must stay within MCP's 8 MiB response limit; a body
+  of many curved faces is read in pages (`offset`, `limit`) or with a
+  coarser `refinement`.
+- Tests: `api::face_lists_tests` (the mock kernel's meshes, pages and
+  refinements), `cli.face_geometry` (a block with two holes on the OCCT
+  kernel: a mesh for every face).

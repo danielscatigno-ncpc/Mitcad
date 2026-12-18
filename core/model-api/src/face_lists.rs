@@ -4,7 +4,8 @@
 //! `"geometry": true` also each item's geometry and `bbox`, and with a
 //! filter, `offset` or `limit` the matching items in a page with their
 //! total count, for bodies of hundreds of faces. See reference/core.md "Faces
-//! and edges with geometry".
+//! and edges with geometry". With `"mesh": true` each face also gives its
+//! display mesh (reference/core.md "Display meshes of faces").
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use super::ApiError;
 use super::prelude::*;
 use mitcad_model::Document;
 use mitcad_model::datum::{CurveGeometry, SurfaceGeometry, Vec3};
+use mitcad_model::exchange::{FaceMeshes, Refinement};
 use mitcad_model::ids::BodyUid;
 use mitcad_model::kernel::{BoundingBox, EdgeInfo, FaceInfo, Kernel, KernelError};
 
@@ -47,6 +49,13 @@ pub(super) struct FacesQuery {
     offset: Option<usize>,
     #[serde(default)]
     limit: Option<usize>,
+    /// Each face's display mesh: its own vertices, normals and triangles.
+    #[serde(default)]
+    mesh: bool,
+    /// The mesh's tolerances, as export's `refinement`; left out, the
+    /// display's ([`mitcad_model::preview::display_tolerance`]).
+    #[serde(default)]
+    refinement: Option<Refinement>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,6 +157,43 @@ fn check_range(what: &str, min: Option<f64>, max: Option<f64>) -> Result<(), Api
         }
     }
     Ok(())
+}
+
+/// A display mesh's positions are rounded to a ten-thousandth of a mm, far
+/// below the display tolerance's 0.01 mm, and its normals' components to
+/// a ten-thousandth too, so that the answer stays short. Dividing by the
+/// steps (not multiplying by their size) writes the shortest decimals.
+const MESH_STEPS: f64 = 1e4;
+
+fn rounded(values: &[[f64; 3]]) -> Vec<f64> {
+    values
+        .iter()
+        .flatten()
+        .map(|x| (x * MESH_STEPS).round() / MESH_STEPS + 0.0)
+        .collect()
+}
+
+/// Face `face`'s part of the body's [`FaceMeshes`] as its entry's `mesh`:
+/// `vertices` and `normals` (x, y, z after one another) and `triangles`
+/// (three indices into them each, counter-clockwise seen from outside),
+/// the face's own vertices numbered from 0. `starts` holds each face's
+/// first triangle.
+fn face_mesh_json(meshes: &FaceMeshes, starts: &[usize], face: usize) -> Value {
+    let triangles = &meshes.triangles[starts[face]..starts[face + 1]];
+    let mut own: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut vertices = Vec::new();
+    let mut normals = Vec::new();
+    let mut indices = Vec::with_capacity(triangles.len() * 3);
+    for &corner in triangles.iter().flatten() {
+        let next = own.len() as u32;
+        let local = *own.entry(corner).or_insert_with(|| {
+            vertices.push(meshes.vertices[corner as usize]);
+            normals.push(meshes.normals[corner as usize]);
+            next
+        });
+        indices.push(local);
+    }
+    json!({"vertices": rounded(&vertices), "normals": rounded(&normals), "triangles": indices})
 }
 
 /// A surface's fields in a face's entry: a plane's `origin` (its point
@@ -413,6 +459,11 @@ impl<K: Kernel> FaceListsOps<K> for Document<K> {
                 "normal_tolerance must be a nonnegative angle in radians".to_owned(),
             ));
         }
+        if query.refinement.is_some() && !query.mesh {
+            return Err(ApiError(
+                "refinement applies to the faces' meshes: add \"mesh\": true".to_owned(),
+            ));
+        }
         let shape = self.require_body(query.body)?;
         let kernel = self.kernel();
         let mut faces = kernel.faces(shape).map_err(kernel_error)?;
@@ -462,6 +513,47 @@ impl<K: Kernel> FaceListsOps<K> for Document<K> {
         } else {
             None
         };
+        let meshes = if query.mesh {
+            let tolerance = match query.refinement {
+                Some(refinement) => refinement.tolerance(),
+                None => {
+                    let diagonal = match kernel.bounding_box(shape).map_err(kernel_error)? {
+                        Some(b) => mitcad_vec3::norm(mitcad_vec3::sub(b.max, b.min)),
+                        None => 0.0,
+                    };
+                    mitcad_model::preview::display_tolerance(diagonal)
+                }
+            };
+            let meshes = kernel
+                .face_meshes(shape, &tolerance)
+                .map_err(kernel_error)?;
+            if meshes.face_triangles.len() != faces.len() {
+                return Err(ApiError(format!(
+                    "the kernel meshed {} of the body's {} faces",
+                    meshes.face_triangles.len(),
+                    faces.len()
+                )));
+            }
+            let mut starts = vec![0];
+            for &count in &meshes.face_triangles {
+                starts.push(starts[starts.len() - 1] + count as usize);
+            }
+            if starts[starts.len() - 1] != meshes.triangles.len()
+                || meshes.normals.len() != meshes.vertices.len()
+                || meshes
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .any(|&v| v as usize >= meshes.vertices.len())
+            {
+                return Err(ApiError(
+                    "the kernel's meshes of the faces do not fit together".to_owned(),
+                ));
+            }
+            Some((meshes, starts))
+        } else {
+            None
+        };
         let paged = query.paged();
         let items = chosen
             .iter()
@@ -476,6 +568,9 @@ impl<K: Kernel> FaceListsOps<K> for Document<K> {
                 if let Some(boxes) = &boxes {
                     add_surface_json(&mut value, &surfaces[i]);
                     value["bbox"] = bbox_json(boxes.get(k).copied().flatten());
+                }
+                if let Some((meshes, starts)) = &meshes {
+                    value["mesh"] = face_mesh_json(meshes, starts, i);
                 }
                 value
             })

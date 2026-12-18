@@ -2765,3 +2765,4 @@ commands.md	1	2	import-export	hand	Deep assemblies import on a stack of their ow
 -	1	2	drawing-annotations	hand	A drawing table without a title
 -	1	2	drawing-annotations	hand	Linear dimensions parallel or perpendicular to an edge
 -	1	3	dress-ups	hand	Two roundings across a strip between parallel faces
+-	1	2	core	hand	Display meshes of faces

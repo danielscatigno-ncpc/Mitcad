@@ -41,6 +41,14 @@
     "result": {"total": 2, "edges": [{"curve": "circle", "radius": 5}, {"curve": "circle", "radius": 5}]},
     "tolerance": 1e-5}},
 
+  {"comment": "Display meshes: every face its own (the kernel's face order is the faces query's), and a page's face its mesh alone."},
+  {"expect": {"query": {"query": "faces", "body": "F2.b0", "mesh": true},
+    "result": [{"mesh": {}}, {"mesh": {}}, {"mesh": {}}, {"mesh": {}},
+               {"mesh": {}}, {"mesh": {}}, {"mesh": {}}, {"mesh": {}}]}},
+  {"expect": {"query": {"query": "faces", "body": "F2.b0", "mesh": true, "refinement": "low",
+      "surface": "cylinder", "max_area": 500},
+    "result": {"total": 1, "faces": [{"surface": "cylinder", "mesh": {}}]}}},
+
   {"comment": "Measure of the top gives its plane."},
   {"expect": {"query": {"query": "measure",
       "a": {"body": "F2.b0", "face": "F2:end(r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]})"}},

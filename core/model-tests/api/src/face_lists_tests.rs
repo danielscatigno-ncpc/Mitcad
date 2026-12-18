@@ -719,3 +719,110 @@ fn profiles_measure_curved_regions_exactly() {
     assert_eq!(outside.as_array().unwrap().len(), 1, "{outside}");
     assert_eq!(outside[0]["region"], find(triangle)["region"], "{outside}");
 }
+
+/// A face's `mesh` as numbers: its vertices, normals and triangles.
+fn face_mesh(face: &Value) -> (Vec<f64>, Vec<f64>, Vec<u64>) {
+    let numbers = |key: &str| -> Vec<f64> {
+        face["mesh"][key]
+            .as_array()
+            .unwrap_or_else(|| panic!("no mesh {key} in {face}"))
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let triangles = face["mesh"]["triangles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_u64().unwrap())
+        .collect();
+    (numbers("vertices"), numbers("normals"), triangles)
+}
+
+#[test]
+fn faces_give_their_display_meshes_on_request() {
+    let doc = box_document();
+    let plain = query(&doc, json!({"query": "faces", "body": "F1.b0"}));
+    assert!(plain[0].get("mesh").is_none(), "{plain}");
+
+    let faces = query(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "mesh": true}),
+    );
+    let faces = faces.as_array().unwrap();
+    assert_eq!(faces.len(), 6);
+    for face in faces {
+        let (vertices, normals, triangles) = face_mesh(face);
+        // Each face its own vertices, numbered from 0: the mock's quads.
+        assert_eq!(vertices.len(), 12, "{face}");
+        assert_eq!(normals.len(), 12, "{face}");
+        assert_eq!(triangles.len(), 6, "{face}");
+        assert!(triangles.iter().all(|&v| v < 4), "{face}");
+    }
+    // The bottom, z = 0, facing down.
+    assert_eq!(names(&json!([faces[0]])), ["F1:bottom"]);
+    let (vertices, normals, triangles) = face_mesh(&faces[0]);
+    assert_eq!(
+        vertices,
+        [
+            0.0, 0.0, 0.0, 0.0, 20.0, 0.0, 30.0, 20.0, 0.0, 30.0, 0.0, 0.0
+        ]
+    );
+    assert_eq!(normals, [0.0, 0.0, -1.0].repeat(4));
+    assert_eq!(triangles, [0, 1, 2, 0, 2, 3]);
+    // Meshed as the display meshes: a thousandth of the box's diagonal.
+    let tolerance = *doc.kernel().mesh_tolerances.borrow().last().unwrap();
+    assert!((tolerance.deviation - 1400f64.sqrt() * 1e-3).abs() < 1e-12);
+    assert!((tolerance.angle - 12f64.to_radians()).abs() < 1e-12);
+}
+
+#[test]
+fn a_page_of_faces_gives_its_own_faces_meshes() {
+    let doc = box_document();
+    let answer = query(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "mesh": true, "offset": 1, "limit": 1}),
+    );
+    assert_eq!(answer["total"], 6);
+    let face = &answer["faces"][0];
+    assert_eq!(names(&json!([face])), ["F1:top"]);
+    let (vertices, normals, _) = face_mesh(face);
+    assert!(vertices.chunks(3).all(|p| p[2] == 10.0), "{face}");
+    assert!(normals.chunks(3).all(|n| n == [0.0, 0.0, 1.0]), "{face}");
+}
+
+#[test]
+fn face_meshes_take_an_export_refinement() {
+    let doc = box_document();
+    query(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "mesh": true, "refinement": "high"}),
+    );
+    let tolerance = *doc.kernel().mesh_tolerances.borrow().last().unwrap();
+    assert_eq!(tolerance.deviation, 0.01);
+    assert!((tolerance.angle - 8f64.to_radians()).abs() < 1e-12);
+    query(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "mesh": true, "refinement": {"deviation": 0.2}}),
+    );
+    assert_eq!(
+        doc.kernel()
+            .mesh_tolerances
+            .borrow()
+            .last()
+            .unwrap()
+            .deviation,
+        0.2
+    );
+
+    let error = refused(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "refinement": "high"}),
+    );
+    assert!(error.contains("\"mesh\": true"), "{error}");
+    let error = refused(
+        &doc,
+        json!({"query": "faces", "body": "F1.b0", "mesh": true, "refinement": "finest"}),
+    );
+    assert!(error.contains("finest"), "{error}");
+}

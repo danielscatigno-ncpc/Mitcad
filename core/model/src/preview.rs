@@ -510,12 +510,7 @@ impl<K: Kernel> Document<K> {
             Ok(Some(b)) => mitcad_vec3::norm(mitcad_vec3::sub(b.max, b.min)),
             _ => 0.0,
         };
-        let tolerance = MeshTolerance {
-            deviation: display_deviation(diagonal),
-            angle: 12f64.to_radians(),
-            face_triangles: 20_000,
-            max_edge: 0.0,
-        };
+        let tolerance = display_tolerance(diagonal);
         let faces = match self.kernel().face_meshes(shape, &tolerance) {
             // A mesh body shaded with its sharp edges kept, as the 3D view
             // draws it (mitcad#2852).
@@ -685,6 +680,19 @@ impl<K: Kernel> Document<K> {
 /// of its box's diagonal, 0.01 to 0.5 mm.
 fn display_deviation(diagonal: f64) -> f64 {
     (diagonal * 1e-3).clamp(0.01, 0.5)
+}
+
+/// The tolerance a body of this box diagonal (mm) is meshed within for a
+/// picture, and for the `faces` query's display meshes (`"mesh": true`):
+/// a thousandth of the diagonal (0.01 to 0.5 mm), 12 degrees between
+/// neighbouring facets, at most about 20 000 triangles a doubly curved face.
+pub fn display_tolerance(diagonal: f64) -> MeshTolerance {
+    MeshTolerance {
+        deviation: display_deviation(diagonal),
+        angle: 12f64.to_radians(),
+        face_triangles: 20_000,
+        max_edge: 0.0,
+    }
 }
 
 fn elapsed(start: Instant) -> f64 {
